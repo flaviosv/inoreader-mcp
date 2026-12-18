@@ -17,8 +17,8 @@ Claude cannot reach Inoreader today. This builds a remote MCP server in Go, adde
 
 1. A stateless Go server on Vercel, speaking MCP over Streamable HTTP.
 2. One long secret in the URL path is the only access control.
-3. The rotating Inoreader token lives in one database row and is refreshed under a lock.
-4. The database login used by the server reaches only that schema.
+3. The rotating Inoreader token lives in Upstash Redis and is refreshed under a lock.
+4. No tool destroys anything in Inoreader.
 
 **What is expensive to get wrong:** losing the refresh token. Recovery means authorizing the Inoreader app again in a browser.
 
@@ -28,9 +28,9 @@ Claude cannot reach Inoreader today. This builds a remote MCP server in Go, adde
 
 **Who cannot do this.** The owner wants a daily digest agent to read the unread articles of the tag `Duet` and mark them as read afterwards. Claude has no access to Inoreader, so neither step can be automated.
 
-**Constraints given.** Go. Deployed to the owner's Vercel account. No new external services. A fixed key for MCP authentication. A public repository that never holds a key.
+**Constraints given.** Go. Deployed to the owner's Vercel account. A fixed key for MCP authentication. A public repository that never holds a key. Upstash Redis is the one added service, accepted by the owner on 2026-12-18.
 
-**What this reuses.** The owner's existing Supabase database, in a new schema `inoreader`, and the deploy pattern of the owner's other Vercel app: a GitHub Actions workflow on push to `main`.
+**What this reuses.** The deploy pattern of the owner's other Vercel app: a GitHub Actions workflow on push to `main`.
 
 ## How we will know it worked
 
@@ -61,7 +61,7 @@ Claude cannot reach Inoreader today. This builds a remote MCP server in Go, adde
 | Authorizing the Inoreader app from the server | the owner already holds tokens |
 | More than one user | personal server |
 
-**Unchanged** (so nobody hunts): the tables of the owner's other app in the same database.
+**Unchanged** (so nobody hunts): the owner's other app and its database.
 
 ## How it works
 
@@ -70,19 +70,19 @@ Claude cannot reach Inoreader today. This builds a remote MCP server in Go, adde
 ```mermaid
 flowchart LR
   C[Claude connector] -->|"HTTPS /SECRET/mcp"| S[Go server on Vercel]
-  S -->|read and rotate token| DB[(Postgres schema inoreader)]
+  S -->|read and rotate token| R[(Upstash Redis)]
   S -->|Bearer token| I[Inoreader API]
 ```
 
 1. Claude calls a tool through the secret URL.
-2. The server reads the token from the database and refreshes it when it is close to expiring.
+2. The server reads the token from Redis and refreshes it when it is close to expiring.
 3. The server calls Inoreader and returns the result with the quota used.
 
 ### Data model
 
 | Record | Role | New? | Detail in |
 |---|---|---|---|
-| `inoreader.oauth_token` | the single current token pair and its expiry | new | [list_unread](#list_unread) |
+| `inoreader:token` | the single current token pair and its expiry | new | [list_unread](#list_unread) |
 
 ### Heavier alternative
 
@@ -90,7 +90,7 @@ The server implements OAuth for Claude and its own Inoreader authorization scree
 
 - **Why not now:** there is one user, who asked for a fixed key.
 - **When it wins:** other people use the server.
-- **What this design does not survive:** a second Inoreader account, which the single token row cannot hold.
+- **What this design does not survive:** a second Inoreader account, which the single token record cannot hold.
 
 ## Key decisions
 
@@ -100,10 +100,9 @@ These are hard to reverse; slices cite them by code.
 |---|---|---|
 | D1 | Secret path access | list_unread, mark_read, list_articles |
 | D2 | One token, one refresher | list_unread |
-| D3 | Least-privilege database login | list_unread |
-| D4 | Bounded mark-all | mark_read |
-| D5 | No destructive tools | mark_read, list_articles |
-| D6 | Nothing secret in the repository or logs | list_unread, mark_read, list_articles |
+| D3 | Bounded mark-all | mark_read |
+| D4 | No destructive tools | mark_read, list_articles |
+| D5 | Nothing secret in the repository or logs | list_unread, mark_read, list_articles |
 
 ### D1 — Secret path access
 
@@ -119,27 +118,25 @@ These are hard to reverse; slices cite them by code.
 
 **Rule.** Inoreader returns a new refresh token on every refresh (observed 2026-12-18). The new pair is saved before it is used, and two simultaneous calls never refresh twice.
 
-**Consequence.** A refresh that succeeds and is not saved loses access until the app is authorized again.
+**Consequence.** A refresh that succeeds and is not saved loses access until the app is authorized again. Without a reachable store there is no refresh.
 
-### D3 — Least-privilege database login
+**Careful.** A free Upstash database with no requests for about 30 days is deleted, with a backup kept. A digest that stops that long needs the token restored.
 
-**Rule.** The server logs in with its own database role, which reaches the schema `inoreader` and nothing else of the other app's data.
+**Alternative.** A table in the owner's existing database adds no service. It was set aside because the public server would then need a restricted login into another app's database.
 
-**Careful.** The database connection strings that Vercel's Supabase integration provides reach the whole database. The server must not use them, because it is exposed to the internet.
-
-### D4 — Bounded mark-all
+### D3 — Bounded mark-all
 
 **Rule.** `mark_all_read` requires the `fetched_at` returned by `list_unread` and marks only items older than it. `fetched_at` is taken before Inoreader is asked.
 
 **Consequence.** Items that arrive later stay unread. The caller uses the `fetched_at` of the first page, and marks all only after reading every page, or unseen older items are marked too.
 
-### D5 — No destructive tools
+### D4 — No destructive tools
 
 **Rule.** No tool unsubscribes a feed or deletes or renames a tag.
 
-### D6 — Nothing secret in the repository or logs
+### D5 — Nothing secret in the repository or logs
 
-**Rule.** Keys, tokens, the path secret and the database password live only in environment variables, the token row and a git-ignored local file. The server never writes them, or a request path, to its logs or error messages.
+**Rule.** Keys, tokens, the path secret and the Redis credentials live only in environment variables, the token record and a git-ignored local file. The server never writes them, or a request path, to its logs or error messages.
 
 ## Open
 
@@ -149,6 +146,8 @@ What needs somebody to act or verify before release.
 |---|---|---|---|
 | Claude connects to a Go server behind Vercel, including the SDK's host check | not verified, checked on the first deployment | go-live of list_unread | [list_unread](#list_unread) |
 | Full article content request (`stream/items/contents`) | not verified: listed by Inoreader's rate-limit page, with no page of its own | go-live of list_articles | [list_articles](#list_articles) |
+| Accept Upstash's terms in the Vercel Marketplace | pending with the owner | go-live of list_unread | [list_unread](#list_unread) |
+| Keep or drop the empty schema `inoreader` created earlier in the existing database | pending with the owner | go-live of list_unread (cleanup only) | [list_unread](#list_unread) |
 | `VERCEL_TOKEN` secret in the GitHub repository | pending with the owner | go-live of list_unread (automated deploy only) | [list_unread](#list_unread) |
 | Add the connector in Claude | pending with the owner | go-live of list_unread | [list_unread](#list_unread) |
 
@@ -169,7 +168,7 @@ What needs somebody to act or verify before release.
 ### list_unread
 
 > **Delivers:** a deployed server that answers `list_unread` through the secret URL.
-> **Status:** clear — 2 defaults taken · **Applies:** D1 (Secret path access), D2 (One token, one refresher), D3 (Least-privilege database login), D6 (Nothing secret in the repository or logs) · **Depends on:** nothing
+> **Status:** clear — 2 defaults taken · **Applies:** D1 (Secret path access), D2 (One token, one refresher), D5 (Nothing secret in the repository or logs) · **Depends on:** nothing
 
 **Behaviour**
 
@@ -178,6 +177,7 @@ What needs somebody to act or verify before release.
 | Wrong or missing secret | nothing is read | 404 |
 | Token still valid | the stored token is used | the items |
 | Token expired or close to it, or Inoreader rejects it | one refresh, saved, then the call runs | the items |
+| Token store unreachable | no refresh is attempted | tool error naming the store |
 | Refresh is refused | stored token unchanged | tool error saying the app must be authorized again |
 | Daily limit reached | nothing is retried | tool error naming the limit and when it resets |
 
@@ -188,12 +188,12 @@ What needs somebody to act or verify before release.
 
 **Data**
 
-New record `inoreader.oauth_token`, created on 2026-12-18, empty until the first deployment.
+New record `inoreader:token` in Redis, empty until the first deployment.
 
 | Field or constraint | What it means |
 |---|---|
-| `oauth_token.id` fixed to one value | there is exactly one current token |
-| `oauth_token.expires_at` | when the access token stops working |
+| one fixed key | there is exactly one current token |
+| `expires_at` | when the access token stops working |
 
 **Flow**
 
@@ -201,12 +201,12 @@ New record `inoreader.oauth_token`, created on 2026-12-18, empty until the first
 sequenceDiagram
   participant C as Claude
   participant S as Server
-  participant DB
+  participant R as Redis
   participant I as Inoreader
   C->>S: list_unread
-  S->>DB: read token
+  S->>R: read token
   alt close to expiry
-    S->>DB: lock token row and read again
+    S->>R: take the expiring lock and read again
     alt still close to expiry
       S->>I: refresh
       alt refused
@@ -214,7 +214,7 @@ sequenceDiagram
         S-->>C: tool error, authorize again
       else
         I-->>S: new pair
-        S->>DB: save pair and release lock
+        S->>R: save pair and release lock
       end
     end
   end
@@ -230,14 +230,14 @@ sequenceDiagram
 **Open — defaults taken**
 
 1. How deployment happens. **Default: a GitHub Actions workflow on push to `main`, plus one manual deployment to verify this slice.** It copies the owner's other app.
-2. How the first token pair gets into the table. **Default: a one-off command that reads the local ignored file.** The same command restores access after a new authorization.
+2. How the first token pair gets into Redis. **Default: a one-off command that reads the local ignored file.** The same command restores access after a new authorization.
 
 ---
 
 ### mark_read
 
 > **Delivers:** `mark_read` and `mark_all_read`.
-> **Status:** clear · **Applies:** D1 (Secret path access), D4 (Bounded mark-all), D5 (No destructive tools), D6 (Nothing secret in the repository or logs) · **Depends on:** list_unread
+> **Status:** clear · **Applies:** D1 (Secret path access), D3 (Bounded mark-all), D4 (No destructive tools), D5 (Nothing secret in the repository or logs) · **Depends on:** list_unread
 
 **Behaviour**
 
@@ -260,7 +260,7 @@ Testing never runs either tool against the owner's account without the owner ask
 ### list_articles
 
 > **Delivers:** `list_tags`, `list_subscriptions`, `list_articles`, `get_articles`, `edit_tags` and `subscribe`.
-> **Status:** clear — 1 defaults taken · **Applies:** D1 (Secret path access), D5 (No destructive tools), D6 (Nothing secret in the repository or logs) · **Depends on:** list_unread, mark_read
+> **Status:** clear — 1 defaults taken · **Applies:** D1 (Secret path access), D4 (No destructive tools), D5 (Nothing secret in the repository or logs) · **Depends on:** list_unread, mark_read
 
 **Behaviour**
 
@@ -290,5 +290,5 @@ Testing never runs either tool against the owner's account without the owner ask
 2. [Vercel Go runtime](https://vercel.com/docs/functions/runtimes/go), read 2026-12-18: a root `go.mod` and `main.go` listening on `PORT`.
 3. [Vercel runtime logs](https://vercel.com/docs/logs/runtime), read 2026-12-18: request path recorded, retention by plan.
 4. [Official MCP Go SDK](https://pkg.go.dev/github.com/modelcontextprotocol/go-sdk/mcp), read 2026-12-18: stateless mode and host protection; v1.9.1 is current.
-5. [Supabase connection guide](https://github.com/supabase/supabase/blob/master/apps/docs/content/guides/database/connecting-to-postgres.mdx), read 2026-12-18: the transaction pooler for serverless has no prepared statements.
+5. [Upstash Redis FAQ](https://upstash.com/docs/redis/help/faq), read 2026-12-18: inactive free databases are deleted after about 30 days, with a backup.
 6. [Claude custom connectors](https://claude.com/docs/connectors/custom), from a search summary on 2026-12-18, page not read: request headers are a limited beta.

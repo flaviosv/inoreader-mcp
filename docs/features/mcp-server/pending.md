@@ -60,3 +60,5 @@ Registered on 2026-12-18. The user asked: "I need to build a inoreader mcp for p
 2026-12-18: schema `inoreader` and table `inoreader.oauth_token` created (empty).
 
 2026-12-18: `design.md` written as a draft, waiting for approval.
+
+2026-12-18: the user chose Upstash Redis for the token store after all; this replaces the Supabase schema decision above. The empty schema stays until the user decides.
