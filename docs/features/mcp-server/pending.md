@@ -1,0 +1,56 @@
+# Pending — Inoreader MCP server
+
+Items to keep track of in this Feature. A slices table (progress of each slice), an items table for what is not done yet, and a Done table for what is finished or out of scope; every item has a section below with the same number, where the full text lives.
+
+- `#` is the section number. It never changes and is never reused: "item N" and "§N" always mean section N.
+- A new item goes at the end of the table with the next free number.
+- A `Done` or `Rejected` item moves, row unchanged and keeping its `#`, from the items table to the Done table right below it. A `Declined` item stays in the items table. Either way, the section title gets the status in parentheses.
+- Items that stay documented but leave this Feature's scope go, row unchanged and keeping their `#` and Status, to a side table: a `##` heading with the name the user gives (for example `## Future Features`) and the same columns, below the Done table. Create one when needed; there can be several.
+
+Item columns. Each cell holds only what its column says:
+
+- **Item:** short title, identical to the section title.
+- **Status:** one value from the table below, nothing else.
+- **Depends on:** item numbers only (`3` or `3, 5`); `—` when none. Anything else that blocks the item goes in its section.
+- **Slice:** the slice number only (`002`); `—` when none.
+- **Details:** a short summary of what needs to be done, up to 200 characters; the rest goes in the section.
+
+| Status | When to use |
+|---|---|
+| Open | registered, no work started |
+| Researching | discovery or design in progress, no verdict yet |
+| Researched | discovery or design finished with a verdict; the plan is missing |
+| Planning | plan in progress |
+| Planned | plan finished; implementation is missing |
+| Implementing | implementation in progress |
+| Done | delivered and proven, and its row moved to the Done table |
+| Declined | decided not to do |
+| Rejected | out of the current scope, left for another time; its row moved to the Done table |
+
+Slice status:
+
+| Status | When to use |
+|---|---|
+| Open | listed, nothing done yet |
+| In Progress | anything done in it: a discovery, a plan, any work |
+| Done | closed: all its items closed, its work committed and its PR open |
+
+## Slices
+
+| Slice Number | Title | Status |
+|---|---|---|
+
+## Items
+
+| # | Item | Status | Depends on | Slice | Details |
+|---|---|---|---|---|---|
+| 1 | Feature design: Inoreader MCP server | Open | — | — | Remote MCP server in Go that lets Claude list and mark Inoreader articles, deployed on Vercel. |
+
+## Done Items
+
+| # | Item | Status | Depends on | Slice | Details |
+|---|---|---|---|---|---|
+
+## 1 — Feature design: Inoreader MCP server
+
+Registered on 2026-12-18. The user asked: "I need to build a inoreader mcp for personal usage", deployed to Vercel, "The MCP must be done in Go".
