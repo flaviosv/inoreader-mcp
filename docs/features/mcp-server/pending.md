@@ -44,7 +44,7 @@ Slice status:
 
 | # | Item | Status | Depends on | Slice | Details |
 |---|---|---|---|---|---|
-| 1 | Feature design: Inoreader MCP server | Open | — | — | Remote MCP server in Go that lets Claude list and mark Inoreader articles, deployed on Vercel. |
+| 1 | Feature design: Inoreader MCP server | Researching | — | — | Remote MCP server in Go that lets Claude list and mark Inoreader articles, deployed on Vercel. |
 
 ## Done Items
 
@@ -54,3 +54,9 @@ Slice status:
 ## 1 — Feature design: Inoreader MCP server
 
 Registered on 2026-12-18. The user asked: "I need to build a inoreader mcp for personal usage", deployed to Vercel, "The MCP must be done in Go".
+
+2026-12-18: the user set these: written in Go; public repository that never holds a key; token stored in the existing Supabase database, new schema `inoreader`, no new services.
+
+2026-12-18: schema `inoreader` and table `inoreader.oauth_token` created (empty).
+
+2026-12-18: `design.md` written as a draft, waiting for approval.
